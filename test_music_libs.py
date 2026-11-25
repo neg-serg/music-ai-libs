@@ -19,6 +19,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
 
 import music_describe  # noqa: E402
+import music_embed  # noqa: E402
 import music_mtg  # noqa: E402
 import music_tags  # noqa: E402
 
@@ -161,3 +162,93 @@ class MtgExcludedTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class MtgModelsTest(unittest.TestCase):
+    def test_head_files_follow_the_head_table(self):
+        models = Path("/models")
+        pb, json_path = music_mtg.head_files(models, "genre")
+        self.assertEqual(pb, models / f"{music_mtg.HEADS['genre'][0]}.pb")
+        self.assertEqual(json_path.suffix, ".json")
+
+    def test_missing_lists_the_backbone_first(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            missing = music_mtg.missing_files(root, ["genre"])
+            self.assertEqual(missing[0], root / f"{music_mtg.BACKBONE}.pb")
+            self.assertIn(root / f"{music_mtg.HEADS['genre'][0]}.pb", missing)
+            self.assertIn(root / f"{music_mtg.HEADS['genre'][0]}.json", missing)
+
+    def test_present_files_drop_out_of_missing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / f"{music_mtg.BACKBONE}.pb").touch()
+            for path in music_mtg.head_files(root, "genre"):
+                path.touch()
+            self.assertEqual(music_mtg.missing_files(root, ["genre"]), [])
+
+    def test_check_models_reports_both_states(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.assertEqual(music_mtg.check_models(root, ["genre"]), 1)
+            (root / f"{music_mtg.BACKBONE}.pb").touch()
+            for path in music_mtg.head_files(root, "genre"):
+                path.touch()
+            self.assertEqual(music_mtg.check_models(root, ["genre"]), 0)
+
+
+class MtgCacheTest(unittest.TestCase):
+    def test_settings_key_carries_everything_that_moves_the_numbers(self):
+        self.assertEqual(
+            music_mtg.settings_key("core", ["genre", "mood"], 30.0, None),
+            "core|genre/mood|seconds=30|top=default",
+        )
+        self.assertEqual(
+            music_mtg.settings_key("core", ["genre"], 10.5, 5),
+            "core|genre|seconds=10.5|top=5",
+        )
+
+    def test_load_done_reads_records_and_skips_garbage(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "tags.jsonl"
+            path.write_text(
+                json.dumps({"path": "/a.flac", "mtime": 1, "size": 2, "settings": "s"})
+                + "\nnot json\n"
+            )
+            self.assertEqual(music_mtg.load_done(path), {"/a.flac": (1, 2, "s")})
+
+    def test_skip_file_is_a_sidecar(self):
+        self.assertEqual(
+            music_mtg._skip_file(Path("/out/tags.jsonl")),
+            Path("/out/tags.failed.jsonl"),
+        )
+
+    def test_record_and_reload_skips_is_settings_scoped(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            audio = root / "a.flac"
+            audio.write_bytes(b"x")
+            out = root / "tags.jsonl"
+            music_mtg._record_skip(audio, out, "one", "unreadable")
+            skips = music_mtg._load_skips(out, "one")
+            self.assertEqual(skips, {str(audio): (audio.stat().st_mtime_ns, 1)})
+            # A different vocabulary makes the same file pending again.
+            self.assertEqual(music_mtg._load_skips(out, "two"), {})
+
+    def test_load_skips_ignores_garbage(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "tags.jsonl"
+            music_mtg._skip_file(out).write_text("not json\n")
+            self.assertEqual(music_mtg._load_skips(out, "s"), {})
+
+
+class EmbedLayerTest(unittest.TestCase):
+    def test_explicit_request_wins(self):
+        self.assertEqual(music_embed.resolve_layer("mert-v1-95M", 7), 7)
+
+    def test_unknown_model_falls_back_to_the_default(self):
+        self.assertEqual(
+            music_embed.resolve_layer("no-such-model", None),
+            music_embed.DEFAULT_LAYER,
+        )
+
