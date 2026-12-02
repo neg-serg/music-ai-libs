@@ -1,0 +1,27 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: cachix/install-nix-action@v32
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+
+      # `build` wraps the payloads and `unit` runs the stdlib suite; both are
+      # seconds — the heavy wheels load only inside the functions that need them
+      # and the suite needs no torch, model or GPU.
+      - name: Nix flake
+        run: nix flake check -L
