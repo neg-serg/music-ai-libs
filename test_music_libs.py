@@ -14,10 +14,14 @@ import json
 import sys
 import tempfile
 import unittest
+from contextlib import redirect_stdout
+from io import StringIO
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
 
+import music_analysis  # noqa: E402
 import music_describe  # noqa: E402
 import music_embed  # noqa: E402
 import music_mtg  # noqa: E402
@@ -240,6 +244,46 @@ class MtgCacheTest(unittest.TestCase):
             out = Path(tmp) / "tags.jsonl"
             music_mtg._skip_file(out).write_text("not json\n")
             self.assertEqual(music_mtg._load_skips(out, "s"), {})
+
+
+class AnalysisMathTest(unittest.TestCase):
+    def test_bpm_uses_the_median_beat_interval(self):
+        self.assertEqual(music_analysis.bpm_from_beats([0.0, 0.5, 1.0]), 120.0)
+        self.assertEqual(music_analysis.bpm_from_beats([0.0, 0.4, 1.0, 1.4]), 150.0)
+
+    def test_two_beats_do_not_establish_a_tempo(self):
+        self.assertEqual(music_analysis.bpm_from_beats([0.0, 0.5]), 0.0)
+
+    def test_keybeat_line_keeps_the_launcher_format(self):
+        self.assertEqual(
+            music_analysis.format_keybeat(("A", "minor", 0.91), 120.0, 4),
+            "key: A minor (conf 0.91) | ~120.0 BPM | 4 beats",
+        )
+
+    def test_f0_rows_skip_low_confidence_frames(self):
+        self.assertEqual(
+            list(music_analysis.f0_rows([440.0, 220.0], [0.6, 0.4], 1000, 10)),
+            ["0.000 440.0"],
+        )
+
+    def test_f0_notes_are_midi_numbers(self):
+        self.assertEqual(
+            list(music_analysis.f0_rows([440.0], [0.9], 1000, 10, notes=True)),
+            ["0.000 440.0 69.0"],
+        )
+
+
+class AnalysisCliTest(unittest.TestCase):
+    def test_beats_command_prints_bpm_and_times(self):
+        output = StringIO()
+        with (
+            mock.patch.object(
+                music_analysis, "detect_beats", return_value=(120.0, [0.0, 0.5])
+            ),
+            redirect_stdout(output),
+        ):
+            self.assertEqual(music_analysis.main(["beats", "track.wav"]), 0)
+        self.assertEqual(output.getvalue(), "bpm 120.00\n0.000\n0.500\n")
 
 
 class EmbedLayerTest(unittest.TestCase):

@@ -4,6 +4,7 @@ The Python payloads behind the music-AI launchers on trantor:
 
 | module              | what it does                                                                |
 | ------------------- | --------------------------------------------------------------------------- |
+| `music_analysis.py` | key/tempo/beat analysis, f0 curves, matchering mastering |
 | `music_embed.py`    | MERT/CLAP embeddings, layer picking, windowed decoding for the similarity index |
 | `music_tags.py`     | CLAP zero-shot tagging over a preset vocabulary or explicit labels, resumable JSONL batches |
 | `music_mtg.py`      | MTG tagger heads (genre/mood/instrument + danceability/voice), playlists by tag |
@@ -11,9 +12,10 @@ The Python payloads behind the music-AI launchers on trantor:
 | `moss_music.py`     | MOSS-Music captioning/analysis over the same decode path                    |
 
 The launchers (`music-embed`, `music-tags`, `music-describe`, `music-mtg-tags`,
-`moss-music`, `audio-analysis`), the venv paths, the model directories and the
-rendered `_music_ai_env.sh` stay in `/etc/nixos` — they are built from its
-module options, not portable. This repository owns the payloads and the tests.
+`moss-music`, `audio-analysis`, `audio-beats`, `pitch-f0`), the venv paths,
+the model directories and the rendered `_music_ai_env.sh` stay in
+`/etc/nixos` — they are built from its module options, not portable. This
+repository owns the payloads and the tests.
 
 The contract the launchers rely on:
 
@@ -27,7 +29,7 @@ The contract the launchers rely on:
 
 ```bash
 nix build .#default   # lib/ + a compileall gate
-nix flake check       # build and the 18-test suite
+nix flake check       # build and the 35-test suite
 python3 -m unittest discover -v   # the suite alone
 ```
 
