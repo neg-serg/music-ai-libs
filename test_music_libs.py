@@ -28,6 +28,7 @@ import music_embed  # noqa: E402
 import music_mt3  # noqa: E402
 import music_mtg  # noqa: E402
 import music_rave  # noqa: E402
+import music_rave_vc  # noqa: E402
 import music_roformer  # noqa: E402
 import music_stems  # noqa: E402
 import music_tags  # noqa: E402
@@ -479,6 +480,28 @@ class SpeechCloneCliTest(unittest.TestCase):
             )
         clone_voice.assert_called_once_with("hello", "ref.wav", "out.wav", "ru")
         self.assertEqual(output.getvalue(), "saved out.wav\n")
+
+
+class RaveVoiceConversionTest(unittest.TestCase):
+    def test_model_name_resolves_under_the_model_dir(self):
+        self.assertEqual(
+            music_rave_vc.resolve_model("isis", Path("/models")),
+            Path("/models/isis.ts"),
+        )
+
+    def test_model_path_with_a_slash_is_used_as_is(self):
+        self.assertEqual(
+            music_rave_vc.resolve_model("/other/model.ts", Path("/models")),
+            Path("/other/model.ts"),
+        )
+
+    def test_result_line_keeps_the_shell_format(self):
+        self.assertEqual(
+            music_rave_vc.format_result(
+                Path("/in.wav"), Path("/out.wav"), (1, 16, 10), 1.2, 48000
+            ),
+            "converted: /in.wav -> /out.wav (z (1, 16, 10), 1.20s @ 48000 Hz)",
+        )
 
 
 class RoformerTest(unittest.TestCase):
