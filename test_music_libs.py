@@ -24,8 +24,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
 import music_analysis  # noqa: E402
 import music_describe  # noqa: E402
 import music_embed  # noqa: E402
+import music_mt3  # noqa: E402
 import music_mtg  # noqa: E402
+import music_rave  # noqa: E402
 import music_tags  # noqa: E402
+import music_transcribe  # noqa: E402
+import speech_clone  # noqa: E402
 
 
 def ns(**overrides):
@@ -284,6 +288,91 @@ class AnalysisCliTest(unittest.TestCase):
         ):
             self.assertEqual(music_analysis.main(["beats", "track.wav"]), 0)
         self.assertEqual(output.getvalue(), "bpm 120.00\n0.000\n0.500\n")
+
+
+class RaveCliTest(unittest.TestCase):
+    def test_summary_keeps_the_launcher_format(self):
+        self.assertEqual(
+            music_rave.format_result("cpu", (1, 16, 10), "out.wav"),
+            "device: cpu\nencoded z: (1, 16, 10) | wrote out.wav",
+        )
+
+    def test_cli_uses_the_default_sample_rate(self):
+        output = StringIO()
+        with (
+            mock.patch.object(
+                music_rave, "encode_decode", return_value=("cpu", (1, 16, 10))
+            ) as encode_decode,
+            redirect_stdout(output),
+        ):
+            self.assertEqual(
+                music_rave.main(["model.ts", "in.wav", "out.wav"]),
+                0,
+            )
+        encode_decode.assert_called_once_with("model.ts", "in.wav", "out.wav", 48000)
+        self.assertEqual(
+            output.getvalue(),
+            "device: cpu\nencoded z: (1, 16, 10) | wrote out.wav\n",
+        )
+
+
+class Mt3CliTest(unittest.TestCase):
+    def test_summary_keeps_the_launcher_format(self):
+        self.assertEqual(
+            music_mt3.format_result("cuda", 12, "out.mid"),
+            "device: cuda\nnotes: 12\nsaved: out.mid",
+        )
+
+    def test_cli_uses_the_default_output(self):
+        output = StringIO()
+        with (
+            mock.patch.object(
+                music_mt3, "transcribe_to_midi", return_value=("cuda", 12)
+            ) as transcribe,
+            redirect_stdout(output),
+        ):
+            self.assertEqual(music_mt3.main(["track.wav"]), 0)
+        transcribe.assert_called_once_with("track.wav", "/tmp/mt3-out.mid")
+        self.assertEqual(
+            output.getvalue(),
+            "device: cuda\nnotes: 12\nsaved: /tmp/mt3-out.mid\n",
+        )
+
+
+class TranscribePipelineTest(unittest.TestCase):
+    def test_tempo_falls_back_to_a_question_mark(self):
+        self.assertEqual(music_transcribe.format_tempo(None), "?")
+        self.assertEqual(music_transcribe.format_tempo(120.0), "120.0")
+
+    def test_tempo_command_prints_the_estimate(self):
+        output = StringIO()
+        with (
+            mock.patch.object(
+                music_transcribe, "estimate_tempo", return_value=120.0
+            ) as estimate,
+            redirect_stdout(output),
+        ):
+            self.assertEqual(music_transcribe.main(["tempo", "track.wav"]), 0)
+        estimate.assert_called_once_with("track.wav")
+        self.assertEqual(output.getvalue(), "120.0\n")
+
+
+class SpeechCloneCliTest(unittest.TestCase):
+    def test_summary_keeps_the_launcher_format(self):
+        self.assertEqual(speech_clone.format_result("out.wav"), "saved out.wav")
+
+    def test_cli_passes_the_default_language(self):
+        output = StringIO()
+        with (
+            mock.patch.object(speech_clone, "clone_voice") as clone_voice,
+            redirect_stdout(output),
+        ):
+            self.assertEqual(
+                speech_clone.main(["hello", "ref.wav", "out.wav"]),
+                0,
+            )
+        clone_voice.assert_called_once_with("hello", "ref.wav", "out.wav", "ru")
+        self.assertEqual(output.getvalue(), "saved out.wav\n")
 
 
 class EmbedLayerTest(unittest.TestCase):
