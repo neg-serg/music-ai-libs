@@ -10,7 +10,7 @@ The Python payloads behind the music/audio-AI launchers on trantor:
 | `music_rave.py`     | RAVE TorchScript encode/decode pass |
 | `music_stems.py`    | HT-Demucs stem split, flat layout and instrumental mix |
 | `music_tags.py`     | CLAP zero-shot tagging over a preset vocabulary or explicit labels, resumable JSONL batches |
-| `music_transcribe.py` | denoise, basic-pitch MIDI merge and tempo estimation for transcribe-high |
+| `music_transcribe.py` | denoise/MIDI/tempo helpers and the transcribe-high pipeline |
 | `music_mtg.py`      | MTG tagger heads (genre/mood/instrument + danceability/voice), playlists by tag |
 | `music_describe.py` | audio-flamingo-next description into tags, spectrogram-backed; `--selftest` |
 | `moss_music.py`     | MOSS-Music captioning/analysis over the same decode path                    |
@@ -34,7 +34,7 @@ The contract the launchers rely on:
 
 ```bash
 nix build .#default   # lib/ + a compileall gate
-nix flake check       # build and the 48-test suite
+nix flake check       # build and the 50-test suite
 python3 -m unittest discover -v   # the suite alone
 ```
 

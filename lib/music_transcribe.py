@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
-"""Helpers for the transcribe-high audio-to-MIDI pipeline.
+"""Audio-to-MIDI helpers and the transcribe-high pipeline.
 
 Usage:
   music_transcribe.py denoise INPUT OUTPUT
   music_transcribe.py merge-midi DIRECTORY OUTPUT
   music_transcribe.py tempo AUDIO
+  music_transcribe.py transcribe-high INPUT [-o OUTPUT] [--no-denoise] [--no-stems]
 
-The host pipeline owns the venv selection: noisereduce, mido and madmom_infer
-load inside the command that needs them. The module only owns the payloads.
+The host launcher supplies the per-step interpreters through MUSIC_AI_*_PYTHON
+variables: noisereduce, mido, madmom_infer and basic-pitch live in different
+venvs, so each step runs with the interpreter that can import it.
 """
 
 from __future__ import annotations
@@ -16,12 +18,28 @@ import argparse
 import glob
 import os
 import statistics
+import subprocess
+import sys
+import tempfile
 from collections.abc import Sequence
+from pathlib import Path
+
+FFMPEG_ENV = "MUSIC_AI_FFMPEG"
+DENOISE_PYTHON_ENV = "MUSIC_AI_DENOISE_PYTHON"
+DEMUCS_PYTHON_ENV = "MUSIC_AI_DEMUCS_PYTHON"
+BP_BINARY_ENV = "MUSIC_AI_BP_BINARY"
+BP_PYTHON_ENV = "MUSIC_AI_BP_PYTHON"
+MIDI_PYTHON_ENV = "MUSIC_AI_MIDI_PYTHON"
 
 
 def format_tempo(bpm: float | None) -> str:
     """A shell-friendly tempo value: a number or `?` when it cannot be inferred."""
     return "?" if bpm is None else str(bpm)
+
+
+def default_high_output(input_path: Path) -> Path:
+    """`<name>_high.mid`, the same default the shell pipeline used."""
+    return Path(f"{input_path.with_suffix('')}_high.mid")
 
 
 def denoise(input_path: str, output_path: str) -> None:
@@ -87,6 +105,209 @@ def estimate_tempo(audio_path: str) -> float | None:
     return None
 
 
+def _module_path() -> str:
+    return str(Path(__file__).resolve())
+
+
+def _run_denoise(python_path: str, input_path: Path, output_path: Path) -> None:
+    subprocess.run(
+        [
+            python_path,
+            _module_path(),
+            "denoise",
+            str(input_path),
+            str(output_path),
+        ],
+        check=True,
+    )
+
+
+def _run_merge_midi(python_path: str, directory: Path, output_path: Path) -> bool:
+    result = subprocess.run(
+        [
+            python_path,
+            _module_path(),
+            "merge-midi",
+            str(directory),
+            str(output_path),
+        ],
+        check=False,
+    )
+    return result.returncode == 0
+
+
+def _run_tempo(python_path: str, audio_path: Path) -> str:
+    result = subprocess.run(
+        [python_path, _module_path(), "tempo", str(audio_path)],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        text=True,
+        check=False,
+    )
+    if result.returncode == 0 and result.stdout.strip():
+        return result.stdout.strip()
+    return "?"
+
+
+def _run_demucs(python_path: str, work_dir: Path, audio_path: Path) -> Path:
+    for flags in (["--two-stems=vocals"], []):
+        result = subprocess.run(
+            [
+                python_path,
+                "-m",
+                "demucs",
+                *flags,
+                "-o",
+                str(work_dir / "stems"),
+                str(audio_path),
+            ],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=False,
+        )
+        if result.returncode == 0:
+            break
+    else:
+        raise RuntimeError("demucs failed")
+
+    candidates = sorted(
+        path for path in (work_dir / "stems").rglob("htdemucs*") if path.is_dir()
+    )
+    if not candidates:
+        raise RuntimeError("demucs wrote no stems")
+    return candidates[0]
+
+
+def _run_basic_pitch(binary: str, output_dir: Path, stem: Path) -> bool:
+    result = subprocess.run(
+        [
+            binary,
+            "--save-midi",
+            "--model-serialization",
+            "onnx",
+            "--onset-threshold",
+            "0.2",
+            "--frame-threshold",
+            "0.25",
+            str(output_dir),
+            str(stem),
+        ],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        check=False,
+    )
+    return result.returncode == 0
+
+
+def _require_tools(names: dict[str, str | None]) -> dict[str, str]:
+    missing = [name for name, value in names.items() if not value]
+    if missing:
+        raise RuntimeError(
+            "missing tool environment: " + ", ".join(sorted(missing))
+        )
+    return {name: value for name, value in names.items() if value}
+
+
+def run_transcribe_high(
+    input_path: Path,
+    output_path: Path | None = None,
+    denoise_enabled: bool = True,
+    stems_enabled: bool = True,
+) -> int:
+    """Run the five-step pipeline, returning 0 on success and 1 on empty MIDI."""
+    if not input_path.is_file():
+        raise FileNotFoundError(f"no such file: {input_path}")
+
+    tools = _require_tools(
+        {
+            DEMUCS_PYTHON_ENV: os.environ.get(DEMUCS_PYTHON_ENV),
+            BP_BINARY_ENV: os.environ.get(BP_BINARY_ENV),
+            BP_PYTHON_ENV: os.environ.get(BP_PYTHON_ENV),
+            MIDI_PYTHON_ENV: os.environ.get(MIDI_PYTHON_ENV),
+        }
+    )
+    denoise_python = os.environ.get(DENOISE_PYTHON_ENV)
+    ffmpeg = os.environ.get(FFMPEG_ENV, "ffmpeg")
+    output = output_path or default_high_output(input_path)
+    tempo = "?"
+
+    with tempfile.TemporaryDirectory(prefix="transcribe-high.") as tmp:
+        work_dir = Path(tmp)
+        print("[transcribe-high] 1/5 preparing audio (44.1k mono)")
+        subprocess.run(
+            [
+                ffmpeg,
+                "-y",
+                "-loglevel",
+                "error",
+                "-i",
+                str(input_path),
+                "-ar",
+                "44100",
+                "-ac",
+                "1",
+                str(work_dir / "input.wav"),
+            ],
+            check=True,
+        )
+        audio = work_dir / "input.wav"
+
+        if (
+            denoise_enabled
+            and denoise_python
+            and Path(denoise_python).is_file()
+            and os.access(denoise_python, os.X_OK)
+        ):
+            print("[transcribe-high] 2/5 denoise (noisereduce)")
+            denoised = work_dir / "denoised.wav"
+            try:
+                _run_denoise(denoise_python, audio, denoised)
+            except subprocess.CalledProcessError:
+                print("  (denoise skipped — it failed)")
+            else:
+                if denoised.is_file() and denoised.stat().st_size:
+                    audio = denoised
+                else:
+                    print("  (denoise skipped — it failed)")
+        else:
+            print("[transcribe-high] 2/5 denoise — skipped (--no-denoise or no venv)")
+
+        if stems_enabled:
+            print("[transcribe-high] 3/5 stems (Demucs htdemucs_ft)")
+            stem_dir = _run_demucs(tools[DEMUCS_PYTHON_ENV], work_dir, audio)
+            print(f"  stems: {stem_dir}")
+            inputs = sorted(stem_dir.rglob("*.wav"))
+        else:
+            print("[transcribe-high] 3/5 stems — skipped (--no-stems)")
+            inputs = [audio]
+
+        print(
+            "[transcribe-high] 4/5 transcription "
+            "(basic-pitch ONNX, thresholds 0.2/0.25)"
+        )
+        pitch_dir = work_dir / "bp"
+        pitch_dir.mkdir()
+        for stem in inputs:
+            if not stem.is_file():
+                continue
+            if not _run_basic_pitch(tools[BP_BINARY_ENV], pitch_dir, stem):
+                continue
+            midi = sorted(pitch_dir.glob("*_basic_pitch.mid"))
+            if midi:
+                print(f"  ✓ {stem.stem} → {midi[0].name}")
+
+        print("[transcribe-high] merging the stems into one MIDI")
+        if not _run_merge_midi(tools[MIDI_PYTHON_ENV], pitch_dir, output):
+            return 1
+
+        print("[transcribe-high] 5/5 tempo (madmom)")
+        tempo = _run_tempo(tools[BP_PYTHON_ENV], audio)
+        print(f"  tempo: ~{tempo} BPM")
+
+    print(f"[transcribe-high] done: {output} (tempo ~{tempo} BPM)")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     commands = parser.add_subparsers(dest="command", required=True)
@@ -102,6 +323,14 @@ def build_parser() -> argparse.ArgumentParser:
     tempo = commands.add_parser("tempo", help="print the estimated tempo")
     tempo.add_argument("audio")
 
+    pipeline = commands.add_parser(
+        "transcribe-high", help="run the denoise/stems/basic-pitch pipeline"
+    )
+    pipeline.add_argument("input", type=Path)
+    pipeline.add_argument("-o", "--output", type=Path)
+    pipeline.add_argument("--no-denoise", action="store_true")
+    pipeline.add_argument("--no-stems", action="store_true")
+
     return parser
 
 
@@ -115,6 +344,21 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 1
     elif args.command == "tempo":
         print(format_tempo(estimate_tempo(args.audio)))
+    elif args.command == "transcribe-high":
+        try:
+            return run_transcribe_high(
+                args.input,
+                args.output,
+                denoise_enabled=not args.no_denoise,
+                stems_enabled=not args.no_stems,
+            )
+        except (
+            FileNotFoundError,
+            RuntimeError,
+            subprocess.CalledProcessError,
+        ) as error:
+            print(f"transcribe-high: {error}", file=sys.stderr)
+            return 2
     return 0
 
 

@@ -440,6 +440,27 @@ class TranscribePipelineTest(unittest.TestCase):
         estimate.assert_called_once_with("track.wav")
         self.assertEqual(output.getvalue(), "120.0\n")
 
+    def test_default_high_output_matches_the_old_shell(self):
+        self.assertEqual(
+            music_transcribe.default_high_output(Path("/music/a.mp3")),
+            Path("/music/a_high.mid"),
+        )
+
+    def test_pipeline_reports_missing_tools(self):
+        error = StringIO()
+        with tempfile.TemporaryDirectory() as tmp:
+            audio = Path(tmp) / "track.wav"
+            audio.touch()
+            with (
+                mock.patch.dict(os.environ, {}, clear=True),
+                redirect_stderr(error),
+            ):
+                self.assertEqual(
+                    music_transcribe.main(["transcribe-high", str(audio)]),
+                    2,
+                )
+        self.assertIn("missing tool environment", error.getvalue())
+
 
 class SpeechCloneCliTest(unittest.TestCase):
     def test_summary_keeps_the_launcher_format(self):
