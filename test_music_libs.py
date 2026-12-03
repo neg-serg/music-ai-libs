@@ -28,6 +28,7 @@ import music_embed  # noqa: E402
 import music_mt3  # noqa: E402
 import music_mtg  # noqa: E402
 import music_rave  # noqa: E402
+import music_roformer  # noqa: E402
 import music_stems  # noqa: E402
 import music_tags  # noqa: E402
 import music_transcribe  # noqa: E402
@@ -478,6 +479,70 @@ class SpeechCloneCliTest(unittest.TestCase):
             )
         clone_voice.assert_called_once_with("hello", "ref.wav", "out.wav", "ru")
         self.assertEqual(output.getvalue(), "saved out.wav\n")
+
+
+class RoformerTest(unittest.TestCase):
+    def test_separator_command_is_stable(self):
+        self.assertEqual(
+            music_roformer.separator_command(
+                "/venv/audio-separator", Path("/music/a.wav"), Path("/tmp/out"), "vocals"
+            ),
+            [
+                "/venv/audio-separator",
+                "--model_filename",
+                "model_bs_roformer_ep_317_sdr_12.9755.ckpt",
+                "--output_dir",
+                "/tmp/out",
+                "--single_stem",
+                "vocals",
+                "--use_native_fp16",
+                "/music/a.wav",
+            ],
+        )
+
+    def test_missing_separator_reports_the_env_var(self):
+        error = StringIO()
+        with tempfile.TemporaryDirectory() as tmp:
+            audio = Path(tmp) / "track.wav"
+            audio.touch()
+            with (
+                mock.patch.dict(os.environ, {}, clear=True),
+                redirect_stderr(error),
+            ):
+                self.assertEqual(music_roformer.main([str(audio)]), 2)
+        self.assertIn(music_roformer.SEPARATOR_ENV, error.getvalue())
+
+
+class Song2MidiTest(unittest.TestCase):
+    def test_command_is_stable(self):
+        self.assertEqual(
+            music_transcribe.song2midi_command(
+                "/venv/omnizart", "chord", Path("/music/a.wav"), Path("/tmp/out")
+            ),
+            [
+                "/venv/omnizart",
+                "chord",
+                "transcribe",
+                "/music/a.wav",
+                "-o",
+                "/tmp/out",
+            ],
+        )
+
+    def test_missing_binary_reports_the_env_var(self):
+        error = StringIO()
+        with tempfile.TemporaryDirectory() as tmp:
+            audio = Path(tmp) / "track.wav"
+            audio.touch()
+            with (
+                mock.patch.dict(os.environ, {}, clear=True),
+                redirect_stderr(error),
+            ):
+                self.assertEqual(
+                    music_transcribe.main(["song2midi", str(audio)]),
+                    2,
+                )
+        self.assertIn(music_transcribe.OMNIZART_ENV, error.getvalue())
 
 
 class EmbedLayerTest(unittest.TestCase):

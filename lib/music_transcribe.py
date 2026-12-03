@@ -30,6 +30,8 @@ DEMUCS_PYTHON_ENV = "MUSIC_AI_DEMUCS_PYTHON"
 BP_BINARY_ENV = "MUSIC_AI_BP_BINARY"
 BP_PYTHON_ENV = "MUSIC_AI_BP_PYTHON"
 MIDI_PYTHON_ENV = "MUSIC_AI_MIDI_PYTHON"
+OMNIZART_ENV = "MUSIC_AI_OMNIZART"
+DEFAULT_SONG2MIDI_OUTPUT = Path("/tmp/song2midi")
 
 
 def format_tempo(bpm: float | None) -> str:
@@ -134,6 +136,44 @@ def _run_merge_midi(python_path: str, directory: Path, output_path: Path) -> boo
         check=False,
     )
     return result.returncode == 0
+
+
+def song2midi_command(
+    binary: str,
+    model: str,
+    input_path: Path,
+    output_dir: Path,
+) -> list[str]:
+    """The exact Omnizart argv, kept testable without the model."""
+    return [
+        binary,
+        model,
+        "transcribe",
+        str(input_path),
+        "-o",
+        str(output_dir),
+    ]
+
+
+def run_song2midi(
+    input_path: Path,
+    output_dir: Path | None = None,
+    model: str = "chord",
+) -> Path:
+    """Run Omnizart and return the output directory."""
+    if not input_path.is_file():
+        raise FileNotFoundError(f"no such file: {input_path}")
+    binary = os.environ.get(OMNIZART_ENV)
+    if not binary:
+        raise RuntimeError(f"missing tool environment: {OMNIZART_ENV}")
+
+    destination = output_dir or DEFAULT_SONG2MIDI_OUTPUT
+    destination.mkdir(parents=True, exist_ok=True)
+    subprocess.run(
+        song2midi_command(binary, model, input_path, destination),
+        check=True,
+    )
+    return destination
 
 
 def _run_tempo(python_path: str, audio_path: Path) -> str:
@@ -323,6 +363,13 @@ def build_parser() -> argparse.ArgumentParser:
     tempo = commands.add_parser("tempo", help="print the estimated tempo")
     tempo.add_argument("audio")
 
+    song2midi = commands.add_parser(
+        "song2midi", help="run Omnizart full-song transcription"
+    )
+    song2midi.add_argument("input", type=Path)
+    song2midi.add_argument("-o", "--output", type=Path)
+    song2midi.add_argument("--model", default="chord")
+
     pipeline = commands.add_parser(
         "transcribe-high", help="run the denoise/stems/basic-pitch pipeline"
     )
@@ -344,6 +391,16 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 1
     elif args.command == "tempo":
         print(format_tempo(estimate_tempo(args.audio)))
+    elif args.command == "song2midi":
+        try:
+            run_song2midi(args.input, args.output, args.model)
+        except (
+            FileNotFoundError,
+            RuntimeError,
+            subprocess.CalledProcessError,
+        ) as error:
+            print(f"song2midi: {error}", file=sys.stderr)
+            return 2
     elif args.command == "transcribe-high":
         try:
             return run_transcribe_high(
