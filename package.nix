@@ -1,7 +1,7 @@
 # music-ai-libs — the payload libraries behind the music/audio-AI launchers
 # (`music-embed`, `music-tags`, `music-describe`, `music-mtg-tags`,
 # `moss-music`, `audio-analysis`, `audio-beats`, `pitch-f0`, `mt3`, `rave`,
-# `transcribe-high`, `tts-clone`). The launchers, the venv paths and the model directories stay in
+# `stems-all`, `transcribe-high`, `tts-clone`). The launchers, the venv paths and the model directories stay in
 # /etc/nixos: they are rendered from its module options. This package only
 # ships the Python payloads and proves they compile.
 {

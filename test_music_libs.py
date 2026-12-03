@@ -11,10 +11,11 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 import tempfile
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
 from pathlib import Path
 from unittest import mock
@@ -27,6 +28,7 @@ import music_embed  # noqa: E402
 import music_mt3  # noqa: E402
 import music_mtg  # noqa: E402
 import music_rave  # noqa: E402
+import music_stems  # noqa: E402
 import music_tags  # noqa: E402
 import music_transcribe  # noqa: E402
 import speech_clone  # noqa: E402
@@ -337,6 +339,88 @@ class Mt3CliTest(unittest.TestCase):
             output.getvalue(),
             "device: cuda\nnotes: 12\nsaved: /tmp/mt3-out.mid\n",
         )
+
+
+class StemsPipelineTest(unittest.TestCase):
+    def test_model_table_matches_the_stem_count(self):
+        self.assertEqual(music_stems.model_for(4), "htdemucs_ft")
+        self.assertEqual(music_stems.model_for(6), "htdemucs_6s")
+        with self.assertRaises(ValueError):
+            music_stems.model_for(5)
+
+    def test_default_output_is_a_sibling_directory(self):
+        self.assertEqual(
+            music_stems.default_output(Path("/music/My Track.flac")),
+            Path("My Track.stems"),
+        )
+
+    def test_instrumental_inputs_skip_the_vocal(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            output = Path(tmp)
+            (output / "vocals.wav").touch()
+            (output / "drums.wav").touch()
+            (output / "notes.txt").touch()
+            self.assertEqual(
+                music_stems.instrumental_inputs(output),
+                [output / "drums.wav"],
+            )
+
+    def test_missing_input_returns_two(self):
+        error = StringIO()
+        with tempfile.TemporaryDirectory() as tmp:
+            missing = Path(tmp) / "missing.wav"
+            with redirect_stderr(error):
+                self.assertEqual(music_stems.main([str(missing)]), 2)
+        self.assertIn("no such file", error.getvalue())
+
+    def test_pipeline_flattens_a_fake_demucs_output(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            fake = root / "fake-demucs"
+            fake.write_text(
+                f"""#!{sys.executable}
+import pathlib
+import sys
+
+model = ""
+out = ""
+audio = ""
+args = sys.argv[1:]
+index = 0
+while index < len(args):
+    if args[index] == "-n":
+        model = args[index + 1]
+        index += 2
+    elif args[index] == "--out":
+        out = args[index + 1]
+        index += 2
+    else:
+        audio = args[index]
+        index += 1
+target = pathlib.Path(out) / model / pathlib.Path(audio).stem
+target.mkdir(parents=True)
+for name in ("vocals.wav", "drums.wav"):
+    (target / name).touch()
+"""
+            )
+            os.chmod(fake, 0o755)
+            audio = root / "track.wav"
+            audio.touch()
+            destination = root / "result"
+            with (
+                mock.patch.dict(
+                    os.environ, {music_stems.DEMUCS_PYTHON_ENV: str(fake)}
+                ),
+                redirect_stdout(StringIO()),
+                redirect_stderr(StringIO()),
+            ):
+                model, output = music_stems.run_pipeline(audio, destination)
+            self.assertEqual(model, "htdemucs_ft")
+            self.assertEqual(output, destination)
+            self.assertEqual(
+                sorted(path.name for path in destination.iterdir()),
+                ["drums.wav", "vocals.wav"],
+            )
 
 
 class TranscribePipelineTest(unittest.TestCase):
